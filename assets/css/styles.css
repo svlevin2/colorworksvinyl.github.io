@@ -626,3 +626,11 @@ h3{font-size:22px;line-height:1.2;letter-spacing:-.018em;font-weight:650}
 @media (max-width:1068px){.details--3{--cols:2}}
 @media (max-width:734px){.slide{flex-basis:86%}.carousel-track{gap:16px}.details--2,.details--3{--cols:1}.detail{padding:24px}.gallery-title,.details-title,.prod-faq h2{font-size:24px}.prod-faq{margin-top:40px}}
 @media (prefers-reduced-motion:reduce){.carousel-btn{transition:none}}
+
+/* Footer social icons, centered above the copyright (batch 2026-12-14): Lucide-weight line icons, white on navy, 44 px targets */
+.footer-social{display:flex;justify-content:center;gap:8px;list-style:none;margin:0 0 4px;padding:0}
+.site-footer .footer-social a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;color:#fff;text-decoration:none;transition:background-color var(--dur-fast) var(--ease-out)}
+.site-footer .footer-social a:hover{background:rgba(255,255,255,.12);text-decoration:none}
+.footer-social .icon{width:20px;height:20px}
+/* Category FAQ block: same look as the product page FAQ, centered column */
+.cat-faq{margin:0 auto}

@@ -1,18 +1,32 @@
 #!/usr/bin/env python3
 """Text and rules check for the built site. Exit 1 on any FAIL.
 Checks: dashes, banned words, brand names, prices, phone/email targets, CTA labels, alt text,
-one H1, noindex, title/meta length, external resource loads, headline wording."""
+one H1, noindex split, robots.txt, title/meta length, external resource loads, headline wording.
+Batch 2026-12-14: the word Etsy and an etsy.com link are allowed ONLY as the footer social icon link (exact URL and label);
+dollar amounts are allowed ONLY inside the category FAQ blocks (div.cat-faq); 27 content pages must NOT be noindex,
+404.html and the 3 moved-page stubs MUST be noindex; robots.txt must allow crawling and list the sitemap."""
 import os, re, sys, glob, json
 from html.parser import HTMLParser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FAIL, WARN = [], []
 DASH = re.compile('[\u2012\u2013\u2014\u2015\u2212]|&[nm]dash;|&#821[12];')
-BANNED = [r'\betsy\b', r'\bfree\b', r'\$\s?\d', r'\bwix\b', r'testimonial', r'success stor', r'\bpickup\b', r'\binstall',
+BANNED = [r'\bfree\b', r'\bwix\b', r'testimonial', r'success stor', r'\bpickup\b', r'\binstall',
           r'\boracal\b', r'\borafol\b', r'\bavery\b', r'\b3m\b', r'\broland\b', r'\bmimaki\b', r'\bhp latex\b', r'\bsiser\b',
           r'\bcricut\b', r'\bepson\b', r'\bsumma\b', r'\bgraphtec\b', r'\barlon\b', r'\bmactac\b', r'\britrama\b', r'\bkpmf\b',
           r'\bhexis\b', r'\bstahls\b', r'\bpermanent\b', r'\bcookie banner\b',
           r'\d{2,5}\s+\w+\s+(street|st\.|road|rd\.|avenue|ave\.|drive|dr\.|lane|ln\.|parkway|pkwy)']
+# Allowed exceptions (batch spec 2026-12-14). Everything else that matches still fails.
+ETSY = re.compile(r'etsy', re.I)
+DOLLAR = re.compile(r'\$\s?\d')
+ETSY_HREF = 'https://www.etsy.com/shop/ColorWorksVinyl'
+ETSY_LABEL = 'ColorWorks Vinyl on Etsy (opens in a new tab)'
+SOCIAL_WANT = [(ETSY_HREF, ETSY_LABEL),
+               ('https://www.facebook.com/colorworksvinyl', 'ColorWorks Vinyl on Facebook (opens in a new tab)'),
+               ('https://www.instagram.com/colorworksvinyl/', 'ColorWorks Vinyl on Instagram (opens in a new tab)')]
+SOCIAL_RE = re.compile(r'<ul class="footer-social"[^>]*>.*?</ul>', re.S)
+CATFAQ_RE = re.compile(r'<div class="prod-faq cat-faq[^"]*">.*?\n    </div>', re.S)
+NOINDEX_KEEP = {'404.html', 'business-signage/index.html', 'events/index.html', 'stickers-decals/index.html'}
 CTA_OK = {'Request a quote', 'Contact us', 'Call 1.833.CWVINYL', 'Email us'}
 
 class P(HTMLParser):
@@ -54,8 +68,34 @@ def check(path):
     if len(h1)!=1: FAIL.append(f'{rel}: {len(h1)} h1')
     for t, h in p.h:
         if re.search(r'made in lake zurich', h, re.I): FAIL.append(f'{rel}: "made in Lake Zurich" in {t}: {h}')
-    if 'noindex' not in p.meta.get('robots',''): FAIL.append(f'{rel}: missing noindex')
+    # noindex split: 404 + 3 moved stubs keep noindex; every other built page must be indexable
+    noidx = 'noindex' in p.meta.get('robots','')
+    if rel in NOINDEX_KEEP and not noidx: FAIL.append(f'{rel}: missing noindex (404 / moved stub)')
+    if rel not in NOINDEX_KEEP and noidx: FAIL.append(f'{rel}: noindex on a content page')
+    # Etsy: only the footer social icon link, exact URL and label, once per page, inside the footer
+    socials = SOCIAL_RE.findall(raw)
+    foot = raw.rfind('<footer class="site-footer">')
+    if len(socials) != 1: FAIL.append(f'{rel}: {len(socials)} footer-social lists (want 1)')
+    else:
+        s0 = raw.find(socials[0])
+        if foot < 0 or s0 < foot: FAIL.append(f'{rel}: footer-social not inside the footer')
+        got = re.findall(r'<a href="([^"]+)" target="_blank" rel="noopener" aria-label="([^"]+)">', socials[0])
+        if got != SOCIAL_WANT: FAIL.append(f'{rel}: footer social links/labels/target/rel mismatch: {got}')
+        if socials[0].count('<a ') != 3: FAIL.append(f'{rel}: footer-social has {socials[0].count("<a ")} links (want 3)')
+    rest = SOCIAL_RE.sub('', raw)
+    for m in ETSY.finditer(rest): FAIL.append(f'{rel}: "Etsy" outside the footer social icon at offset {m.start()}')
+    # Dollar amounts: only inside the category FAQ blocks (visible text; JSON-LD FAQPage mirrors the same answers)
+    p2 = P(); p2.feed(CATFAQ_RE.sub('', raw))
+    vis2 = ' '.join(' '.join(p2.text).split()) + ' ' + p2.title + ' ' + ' '.join(p2.meta.values()) + ' ' + ' '.join(i.get('alt','') for i in p2.imgs)
+    for m in DOLLAR.finditer(vis2): FAIL.append(f'{rel}: price "{m.group(0)}" outside the category FAQ block')
+    if CATFAQ_RE.search(raw) and not rel.startswith('services/'): FAIL.append(f'{rel}: category FAQ block on a non-service page')
     tl, dl = len(p.title), len(p.meta.get('description',''))
+    # Titles (batch spec 2026-12-14): 22 service pages end ' | Lake Zurich, IL' and fit 60; legal pages have no '(Draft)'
+    if rel.startswith('services/'):
+        if not p.title.endswith(' | Lake Zurich, IL') or p.title.endswith(' - ColorWorks Vinyl | Lake Zurich, IL'): FAIL.append(f'{rel}: service title format {p.title!r}')
+        if tl > 60: FAIL.append(f'{rel}: service title {tl} chars (over 60)')
+        if p.meta.get('og:title') and p.meta['og:title'] != p.title: FAIL.append(f'{rel}: og:title out of sync')
+    if '(Draft)' in p.title: FAIL.append(f'{rel}: "(Draft)" in title')
     if not (30 <= tl <= 60): WARN.append(f'{rel}: title {tl} chars')
     if not (120 <= dl <= 160): WARN.append(f'{rel}: meta description {dl} chars')
     for i in p.imgs:
@@ -67,7 +107,7 @@ def check(path):
         if h.startswith('mailto:') and h.split('?')[0]!='mailto:info@colorworksvinyl.com': FAIL.append(f'{rel}: bad mailto {h}')
         cls = a.get('class','')
         if ('btn' in cls.split() or 'btn-link' in cls) and h.startswith(('mailto:','tel:')) and txt not in CTA_OK: FAIL.append(f'{rel}: CTA label "{txt}"')
-        if re.match(r'https?://', h) and 'github' not in h and 'w3.org' not in h: WARN.append(f'{rel}: external link {h}')
+        if re.match(r'https?://', h) and 'github' not in h and 'w3.org' not in h and h not in dict(SOCIAL_WANT): WARN.append(f'{rel}: external link {h}')
     for r in p.res:
         if r and re.search(r'(^|\s|,)(https?:)?//', r): FAIL.append(f'{rel}: external resource {r}')
     for m in re.finditer(r'<script type="application/ld\+json">(.*?)</script>', raw, re.S):
@@ -77,6 +117,11 @@ def check(path):
 
 if __name__ == '__main__':
     rows = []
+    # robots.txt: crawling allowed, sitemap listed, no Disallow: /
+    rb = open(os.path.join(ROOT, 'robots.txt'), encoding='utf-8').read()
+    rb_ok = bool(re.search(r'^Allow:\s*/\s*$', rb, re.M)) and 'Sitemap: https://colorworksvinyl.com/sitemap.xml' in rb and not re.search(r'^Disallow:\s*/\s*$', rb, re.M)
+    print(f'CHECK robots.txt allow+sitemap={"PASS" if rb_ok else "FAIL"}')
+    if not rb_ok: FAIL.append('robots.txt: must have Allow: /, the Sitemap line and no Disallow: /')
     files = [f for f in glob.glob(os.path.join(ROOT, '**/*'), recursive=True)
              if os.path.isfile(f) and re.search(r'\.(html|css|js|py|mjs|md|txt|xml|json|svg|sh)$', f) and '/node_modules/' not in f and '/.git/' not in f and '/src/icons/' not in f]
     for f in sorted(files):
@@ -280,11 +325,15 @@ if __name__ == '__main__':
         raw = open(f, encoding='utf-8').read(); u = _hh.unescape; e0 = len(FAIL)
         t = u(re.search(r'<title>(.*?)</title>', raw).group(1)); d = u(re.search(r'<meta name="description" content="([^"]*)"', raw).group(1))
         h1 = u(re.sub(r'<[^>]+>', '', re.search(r'<h1[^>]*>(.*?)</h1>', raw, re.S).group(1)).strip())
-        if t != p['title']: FAIL.append(f'{rel}: title {t!r} != {p["title"]!r}')
+        want_t = p['title'][:-len(' - ColorWorks Vinyl')] + ' | Lake Zurich, IL'   # batch spec 2026-12-14 item 1
+        if t != want_t: FAIL.append(f'{rel}: title {t!r} != {want_t!r}')
         if d != p['description']: FAIL.append(f'{rel}: meta {d!r} != {p["description"]!r}')
         c = cats[p['cat']]
         crumbs = [u(re.sub(r'<[^>]+>', '', x)).strip() for x in re.findall(r'<li[^>]*>(.*?)</li>', re.search(r'<nav class="crumbs[^"]*"[^>]*>(.*?)</nav>', raw, re.S).group(1), re.S)]
-        if crumbs != ['Home', 'Services', u(c['name']), h1]: FAIL.append(f'{rel}: crumbs {crumbs}')
+        # Next batch 2026-12-14 item 4: a product page may have an H1 override (products.py 'h1'); the breadcrumb leaf then stays the card name.
+        if p.get('h1') and h1 != p['h1']: FAIL.append(f'{rel}: h1 {h1!r} != override {p["h1"]!r}')
+        leaf = u(names[p['slug']]) if p.get('h1') else h1
+        if crumbs != ['Home', 'Services', u(c['name']), leaf]: FAIL.append(f'{rel}: crumbs {crumbs}')
         canon = re.search(r'<link rel="canonical" href="([^"]+)"', raw).group(1)
         if not canon.endswith(f'/services/{p["slug"]}/') or canon not in sm: FAIL.append(f'{rel}: canonical/sitemap {canon}')
         types = [json.loads(m)['@type'] for m in re.findall(r'<script type="application/ld\+json">(.*?)</script>', raw, re.S)]

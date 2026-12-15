@@ -39,6 +39,27 @@ from categories import CATEGORIES, MOVED
 from products import PRODUCTS
 from examples import EXAMPLES, EXAMPLES_APPROVED
 from pass3 import PASS3, ALT6
+from cat_faq import CAT_FAQ
+# Business address for LocalBusiness JSON-LD: city, state and country only, no street (batch spec 2026-12-14 item 2)
+ADDRESS = {"@type": "PostalAddress", "addressLocality": "Lake Zurich", "addressRegion": "IL", "addressCountry": "US"}
+SUFFIX = ' - ColorWorks Vinyl'
+def local_title(t):
+    """Service page title: '<title without trailing ' - ColorWorks Vinyl'> | Lake Zurich, IL' (batch spec 2026-12-14 item 1)."""
+    assert t.endswith(SUFFIX), t
+    return t[:-len(SUFFIX)] + ' | Lake Zurich, IL'
+SOCIAL = [('etsy', 'https://www.etsy.com/shop/ColorWorksVinyl', 'Etsy'),
+          ('facebook', 'https://www.facebook.com/colorworksvinyl', 'Facebook'),
+          ('instagram', 'https://www.instagram.com/colorworksvinyl/', 'Instagram')]
+def social_links():
+    """Footer social icons (Steven Dec 14 2026 11:34 PM CT). SVGs from /home/box/shared/colorworks/website/social-icons/, copied to src/social/.
+    The Etsy link and the word Etsy are allowed only here (tools/qa/check_text.py enforces it)."""
+    lis = []
+    for name, href, label in SOCIAL:
+        s_ = open(os.path.join(ROOT, 'src/social', name + '.svg')).read()
+        inner = re.sub(r'>\s+<', '><', re.search(r'<svg[^>]*>(.*)</svg>', s_, re.S).group(1)).strip()
+        lis.append(f'<li><a href="{href}" target="_blank" rel="noopener" aria-label="ColorWorks Vinyl on {label} (opens in a new tab)">'
+                   f'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{inner}</svg></a></li>')
+    return '<ul class="footer-social" aria-label="ColorWorks Vinyl on social media">' + ''.join(lis) + '</ul>'
 CAT = {c['slug']: c for c in CATEGORIES}
 LIVE = {p['slug']: p for p in PRODUCTS if p['emit']}           # product pages that are built and linked
 ENTRY = {pr['pass2']: (c, pr) for c in CATEGORIES for pr in c['products']}   # slug -> (category, card entry)
@@ -138,21 +159,27 @@ def category_page(c):
                      for i, o in enumerate([o for o in CATEGORIES if o is not c]))
     plain = lambda t: t.replace('&amp;', '&')
     area = [{"@type": "City", "name": "Lake Zurich, IL"}, {"@type": "AdministrativeArea", "name": "Chicago, IL and nearby areas"}]
-    meta = dict(path=path, nav='services', title=c['title'], description=c['description'],
+    meta = dict(path=path, nav='services', title=local_title(c['title']), description=c['description'],
                 jsonld=[{"@context": "https://schema.org", "@type": "Service", "name": plain(c['name']), "serviceType": plain(c['name']), "description": plain(c['description']), "url": url,
                          "areaServed": area,
-                         "provider": {"@type": "LocalBusiness", "name": "ColorWorks Vinyl", "url": SITE, "telephone": "+1-833-298-4695", "email": "info@colorworksvinyl.com", "areaServed": area},
+                         "provider": {"@type": "LocalBusiness", "name": "ColorWorks Vinyl", "url": SITE, "telephone": "+1-833-298-4695", "email": "info@colorworksvinyl.com", "address": ADDRESS, "areaServed": area},
                          "hasOfferCatalog": {"@type": "OfferCatalog", "name": plain(c['name']), "itemListElement": [dict({"@type": "OfferCatalog", "name": pr['name'], "description": pr['line']}, **({"url": product_href(pr, SITE)} if product_href(pr, SITE) else {})) for pr in c['products']]}},
                         {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
                             {"@type": "ListItem", "position": 1, "name": "Home", "item": SITE},
                             {"@type": "ListItem", "position": 2, "name": "Services", "item": SITE + "#services"},
                             {"@type": "ListItem", "position": 3, "name": plain(c['name']), "item": url}]}])
+    faqs = CAT_FAQ[c['slug']]
+    cat_faq = ('\n<section class="section cat-faq-section" aria-labelledby="cat-faq-title">\n  <div class="wrap">\n    <div class="prod-faq cat-faq reveal">\n'
+               '      <h2 id="cat-faq-title">Common questions</h2>\n'
+               + '\n'.join(f'      <div class="qa"><h3>{q}</h3><p>{a}</p></div>' for q, a in faqs) + '\n    </div>\n  </div>\n</section>\n')
+    meta['jsonld'].append({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+        {"@type": "Question", "name": plain(q), "acceptedAnswer": {"@type": "Answer", "text": plain(a)}} for q, a in faqs]})
     if c['hero']:
         stem, a, b = c['hero'][:3]
         meta['preload'] = [f'href="{{{{root}}}}assets/img/{stem}-{b}.webp" imagesrcset="{{{{root}}}}assets/img/{stem}-{a}.webp {a}w, {{{{root}}}}assets/img/{stem}-{b}.webp {b}w" imagesizes="(max-width: 734px) 88vw, (max-width: 1068px) 692px, 980px"']
     body = P('category.html')
     for k, v in dict(cat_name=c['name'], cat_acc=c['acc'], cat_h1=c['h1'], cat_lead=c['lead'], cat_hero=hero, cat_products='\n'.join(prods),
-                     cat_products_title='Vinyl products', cat_extra=extra, cat_include=ticks, cat_note=note, cat_related=rel).items():
+                     cat_products_title='Vinyl products', cat_extra=extra, cat_faq=cat_faq, cat_include=ticks, cat_note=note, cat_related=rel).items():
         body = body.replace('{{' + k + '}}', v)
     return meta, body
 
@@ -207,10 +234,10 @@ def product_page(p):
                     f'<span class="rel-text"><strong>{ENTRY[o["slug"]][1]["name"]}</strong><span>{ENTRY[o["slug"]][1]["line"]}</span></span></a></li>'
                     for i, o in enumerate(rels))
     area = [{"@type": "City", "name": "Lake Zurich, IL"}, {"@type": "AdministrativeArea", "name": "Chicago, IL and nearby areas"}]
-    meta = dict(path=path, nav='services', title=p['title'], description=p['description'],
+    meta = dict(path=path, nav='services', title=local_title(p['title']), description=p['description'],
                 jsonld=[{"@context": "https://schema.org", "@type": "Service", "name": plain(pr['name']), "serviceType": plain(pr['name']), "description": p['description'], "url": url,
                          "category": plain(c['name']), "areaServed": area,
-                         "provider": {"@type": "LocalBusiness", "name": "ColorWorks Vinyl", "url": SITE, "telephone": "+1-833-298-4695", "email": "info@colorworksvinyl.com", "areaServed": area}},
+                         "provider": {"@type": "LocalBusiness", "name": "ColorWorks Vinyl", "url": SITE, "telephone": "+1-833-298-4695", "email": "info@colorworksvinyl.com", "address": ADDRESS, "areaServed": area}},
                         {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
                             {"@type": "ListItem", "position": 1, "name": "Home", "item": SITE},
                             {"@type": "ListItem", "position": 2, "name": "Services", "item": SITE + "#services"},
@@ -223,7 +250,7 @@ def product_page(p):
         stem, a, b = img[:3]
         meta['preload'] = [f'href="{{{{root}}}}assets/img/{stem}-{b}.webp" imagesrcset="{{{{root}}}}assets/img/{stem}-{a}.webp {a}w, {{{{root}}}}assets/img/{stem}-{b}.webp {b}w" imagesizes="{sizes}"']
     body = P('product.html')
-    for k, v in dict(cat_name=c['name'], cat_slug=c['slug'], cat_acc=c['acc'], prod_name=pr['name'], prod_lead=pr['line'], prod_hero=hero, prod_first_id=first,
+    for k, v in dict(cat_name=c['name'], cat_slug=c['slug'], cat_acc=c['acc'], prod_name=pr['name'], prod_h1=p.get('h1', pr['name']), prod_lead=pr['line'], prod_hero=hero, prod_first_id=first,
                      prod_good=good, prod_details=details, prod_section=sec, prod_faq=faq, prod_examples=ex, cat_include=ticks, cat_note=note,
                      cat_extra=gallery(c) if p.get('gallery') else '', prod_related=rel).items():
         body = body.replace('{{' + k + '}}', v)
@@ -259,6 +286,8 @@ def render_page(meta, body):
     ctx.update(root=root, home=home, site=SITE, logo=LOGO, url=canon,
                preload=''.join(f'<link rel="preload" as="image" type="image/webp" {p}>\n' for p in meta.get('preload', [])).replace('{{root}}', root),
                jsonld=''.join('<script type="application/ld+json">' + json.dumps(j, separators=(',', ':')) + '</script>\n' for j in meta.get('jsonld', [])))
+    ctx['robots'] = '<meta name="robots" content="noindex, nofollow">\n' if (is404 or meta.get('refresh')) else ''
+    ctx['social'] = social_links()
     ctx.pop('refresh', None)
     ctx['band'] = render(P('band.html'), dict(ctx))
     head = render(P('head.html'), ctx)
@@ -285,8 +314,8 @@ def build():
     for meta, body in home + cats + rest + moved:
         out.append(render_page(meta, body))
         if meta['path'] != '404.html' and not meta.get('refresh'): pages.append(meta['path'])
-    # robots and sitemap (Disallow-all until launch); moved pages and the 404 are left out
-    open(os.path.join(ROOT, 'robots.txt'), 'w').write('# Pre-launch preview. Remove the Disallow line at launch.\nUser-agent: *\nDisallow: /\n')
+    # robots and sitemap (indexing allowed, batch spec 2026-12-14 items 5-6); moved pages and the 404 are left out of the sitemap and stay noindex
+    open(os.path.join(ROOT, 'robots.txt'), 'w').write(f'User-agent: *\nAllow: /\n\nSitemap: {SITE}sitemap.xml\n')
     urls = ''.join(f'  <url><loc>{SITE}{p}</loc></url>\n' for p in pages)
     open(os.path.join(ROOT, 'sitemap.xml'), 'w').write(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
     open(os.path.join(ROOT, '.nojekyll'), 'w').write('')

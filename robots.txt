@@ -1,3 +1,4 @@
-# Pre-launch preview. Remove the Disallow line at launch.
 User-agent: *
-Disallow: /
+Allow: /
+
+Sitemap: https://colorworksvinyl.com/sitemap.xml
