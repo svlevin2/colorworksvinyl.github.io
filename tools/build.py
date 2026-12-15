@@ -5,7 +5,7 @@ Run: python3 tools/build.py   (set SITE_URL env to change the absolute URL used 
 import os, re, json, glob
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SITE = os.environ.get('SITE_URL', 'https://svlevin2.github.io/colorworksvinyl.github.io/')
+SITE = os.environ.get('SITE_URL', 'https://colorworksvinyl.com/')
 BASE_PATH = re.sub(r'^https?://[^/]+', '', SITE)  # used by 404.html, which can be served at any depth
 ICONS = os.path.join(ROOT, 'src/icons')  # vendored Lucide 1.66.0 icons (ISC, see src/icons/LICENSE-lucide.txt)
 P = lambda n: open(os.path.join(ROOT, 'src/partials', n)).read()
